@@ -1,0 +1,14 @@
+# 密钥和本地产物，绝不进仓库
+deploy.local.json
+dist/
+node_modules/
+.zcode-site/
+.zcode-site.json
+
+# 私人备忘文档不进公开仓库
+*.md
+
+# 系统杂项
+Thumbs.db
+Desktop.ini
+.DS_Store
