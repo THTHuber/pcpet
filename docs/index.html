@@ -382,6 +382,7 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
 .sbtn:active{transform:scale(.94)}
 .sbtn.warn{background:#FFF1EC;color:#D2664A}
 .syncta{width:100%;margin-top:9px;background:#F7FBF9;border:1.5px dashed var(--mint-mid);border-radius:var(--r-sm);padding:10px 12px;font-size:12px;font-family:ui-monospace,Consolas,monospace;color:var(--mint-deep);min-height:64px;word-break:break-all;outline:none}
+.syncta:focus{border-style:solid;border-color:var(--mint);background:#fff}
 .about-txt{font-size:12.5px;color:var(--sub);line-height:1.8;background:var(--mint-lt);border-radius:var(--r-sm);padding:11px 14px}
 
 /* ============ Toast ============ */
@@ -536,7 +537,7 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
           <button class="sbtn" id="btnGenCode">📋 生成同步码</button>
           <button class="sbtn" id="btnUseCode">📥 粘贴同步码导入</button>
         </div>
-        <textarea class="syncta" id="syncArea" placeholder="同步码会出现在这里；也可以把别处的同步码粘贴到这里，再点「粘贴同步码导入」" readonly></textarea>
+        <textarea class="syncta" id="syncArea" placeholder="把别处的同步码粘贴到这里，再点「粘贴同步码导入」" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
         <div class="field" style="margin-top:9px"><button class="sbtn warn" id="btnReset">🧹 重新开始（清空本机记录）</button></div>
       </div>
       <div class="set-sec">
@@ -569,7 +570,7 @@ const CONFIG = {
   presetDogName: '',
 };
 const APP_VERSION = 'v1.2';            // 给人看的版本号
-const APP_BUILD = '20261215-204655-d9';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
+const APP_BUILD = '20261215-225728-2b';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
 const SAVE_KEY = 'mint_corgi_save_v1';
 const SAVE_VERSION = 1;
 
@@ -1853,6 +1854,21 @@ function importSaveObj(obj){
   skipUnloadSave = true; clearTimeout(saveTimer);
   location.reload();
 }
+// 复制文字到剪贴板：优先用标准剪贴板接口（https 下可用），失败再退回"隐藏输入框"的老办法
+async function copyText(text){
+  try{
+    if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); return true; }
+  }catch(e){ /* 退回老办法 */ }
+  try{
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', '');
+    t.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return !!ok;
+  }catch(e){ return false; }
+}
 function makeSyncCode(){
   return 'CORGI1:' + btoa(unescape(encodeURIComponent(JSON.stringify(S))));
 }
@@ -1875,18 +1891,20 @@ function initSettings(){
     r.onload = ()=>{ try{ importSaveObj(JSON.parse(r.result)); }catch(err){ toast('导入失败：' + err.message); } };
     r.readAsText(f);
   });
-  $('#btnGenCode').addEventListener('click', ()=>{
-    const area = $('#syncArea');
-    area.readOnly = false;
-    area.value = makeSyncCode();
-    area.readOnly = true;
-    area.select && area.select();
-    try{ document.execCommand('copy'); toast('同步码已生成并复制，发给另一台设备即可'); }catch(e){ toast('同步码已生成，请手动复制'); }
+  let lastGenCode = ''; // 本机刚生成的同步码：防止她拿自己的码又导一遍，把刚玩的进度盖回去
+  $('#btnGenCode').addEventListener('click', async ()=>{
+    const code = makeSyncCode();
+    lastGenCode = code;
+    $('#syncArea').value = code;
+    const ok = await copyText(code);
+    toast(ok ? '同步码已生成并复制，发给另一台设备即可' : '同步码已生成：长按框框全选复制，发给另一台设备');
   });
   $('#btnUseCode').addEventListener('click', ()=>{
     const area = $('#syncArea');
-    if(!area.value.trim()){ toast('先把同步码粘贴到框框里哦'); return; }
-    try{ readSyncCode(area.value); }catch(err){ toast('导入失败：' + err.message); }
+    const code = area.value.trim();
+    if(!code){ toast('先把同步码粘贴到框框里哦'); area.focus(); return; }
+    if(lastGenCode && code === lastGenCode){ toast('这是本机刚生成的同步码，要发到另一台设备上粘贴导入哦'); return; }
+    try{ readSyncCode(code); }catch(err){ toast('导入失败：' + err.message); }
   });
   $('#btnReset').addEventListener('click', ()=>{
     if(confirm(CORPUS.resetAsk)){
