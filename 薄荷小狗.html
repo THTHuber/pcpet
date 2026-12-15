@@ -540,7 +540,7 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
       </div>
       <div class="set-sec">
         <h4>ℹ️ 关于</h4>
-        <div class="about-txt">这是一份生日礼物 🎂<br>小狗的话都存在这一个小文件里；以后收到新版本，<b>用新文件覆盖旧文件（同名同位置）</b>，它就还记得你。<br>版本 <span id="verShow">v1.0</span> · 她的记录只保存在本机<br>用链接打开时，页面会定时问一下“有没有新版本”，有就趁你没在看时悄悄更新；只读取版本号，不上传任何内容。用本地文件打开时完全不联网</div>
+        <div class="about-txt">这是一份生日礼物 🎂<br>小狗的一切都只保存在这台设备的浏览器里，不上传到任何地方。<br>版本 <span id="verShow">v1.0</span> · 身份证见上方「小狗档案」<br>用链接打开时，页面会自动更新（只读取版本号）；本地文件打开时完全不联网<br>换手机 / 换浏览器：在旧设备「生成同步码」→ 新设备粘贴导入；导入成功后它会打招呼，且两边的身份证会一致</div>
       </div>
     </div>
   </div>
@@ -567,7 +567,7 @@ const CONFIG = {
   presetBirthday: '',
   presetDogName: '',
 };
-const APP_VERSION = 'v1.2';            // 给人看的版本号
+const APP_VERSION = 'v1.3';            // 给人看的版本号
 const APP_BUILD = 'dev';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
 const SAVE_KEY = 'mint_corgi_save_v1';
 const SAVE_VERSION = 1;
@@ -1847,7 +1847,8 @@ function exportSave(){
   toast('存档已导出，请妥善保存（比如发给微信收藏）');
 }
 function importSaveObj(obj){
-  if(!obj || typeof obj !== 'object' || !obj.petId || !obj.profile) throw new Error('格式不对');
+  if(!obj || typeof obj !== 'object' || !obj.petId || !obj.profile) throw new Error('格式不对，可能复制得不完整');
+  try{ sessionStorage.setItem('corgi_just_imported', '1'); }catch(e){} // 供刷新后提示"搬家成功"
   localStorage.setItem(SAVE_KEY, JSON.stringify(obj));
   skipUnloadSave = true; clearTimeout(saveTimer);
   location.reload();
@@ -1871,10 +1872,14 @@ function makeSyncCode(){
   return 'CORGI1:' + btoa(unescape(encodeURIComponent(JSON.stringify(S))));
 }
 function readSyncCode(code){
-  const raw = code.trim();
-  if(!raw.startsWith('CORGI1:')) throw new Error('不是同步码');
-  const json = decodeURIComponent(escape(atob(raw.slice(7))));
-  importSaveObj(JSON.parse(json));
+  /* 容忍粘贴时混入的杂质：微信长文本常被折行，有的输入法/复制路径会带上引号或首尾杂物。
+     先去掉所有空白和常见包裹符号，再从任意位置提取 CORGI1: 开头的 base64 段 */
+  const m = code.replace(/[\s「」『』《》“”"']/g, '').match(/CORGI1:([A-Za-z0-9+/=]+)/);
+  if(!m) throw new Error('不是同步码：内容要以 CORGI1: 开头，请回到原来的设备重新完整复制');
+  let obj;
+  try{ obj = JSON.parse(decodeURIComponent(escape(atob(m[1])))); }
+  catch(e){ throw new Error('同步码不完整或被截断，请重新复制全文再试一次'); }
+  importSaveObj(obj);
 }
 function initSettings(){
   $('#gearBtn').addEventListener('click', openSettings);
@@ -2035,6 +2040,18 @@ function init(){
   }
   /* 触发过 dailyFlow 后正式更新日期 */
   setTimeout(()=>{ S.lastOpenDate = todayStr(); S.lastOpenTs = Date.now(); save(); }, 3500);
+  /* 刚导入同步码：明确告诉她成功了（否则换了档案但看起来毫无变化，像没生效） */
+  setTimeout(()=>{
+    try{
+      if(sessionStorage.getItem('corgi_just_imported') === '1'){
+        sessionStorage.removeItem('corgi_just_imported');
+        if(S.flags.wizardDone){
+          toast('导入成功！这只小狗就是从另一台设备搬来的');
+          Bubble.say('换新家啦？我还记得你哦', null, {replace:true});
+        }
+      }
+    }catch(e){}
+  }, 1400);
   window.addEventListener('resize', ()=>{ /* 百分比布局自适应，无需处理 */ });
 }
 document.addEventListener('DOMContentLoaded', init);
