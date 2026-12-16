@@ -8,6 +8,11 @@ node_modules/
 # 私人备忘文档不进公开仓库
 *.md
 
+# 建模草稿与参考素材（内含带水印的参考图），绝不进公开仓库
+柯基建模稿.html
+三维原型.html
+建模素材/
+
 # 系统杂项
 Thumbs.db
 Desktop.ini

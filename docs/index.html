@@ -569,8 +569,8 @@ const CONFIG = {
   presetBirthday: '',
   presetDogName: '',
 };
-const APP_VERSION = 'v1.3';            // 给人看的版本号
-const APP_BUILD = '20261216-003702-ec';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
+const APP_VERSION = 'v1.4';            // 给人看的版本号
+const APP_BUILD = '20261216-141245-13';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
 const SAVE_KEY = 'mint_corgi_save_v1';
 const SAVE_VERSION = 1;
 
@@ -1898,16 +1898,30 @@ function initSettings(){
   });
   let lastGenCode = ''; // 本机刚生成的同步码：防止她拿自己的码又导一遍，把刚玩的进度盖回去
   $('#btnGenCode').addEventListener('click', async ()=>{
+    // 设置面板开着时，先把面板里改了但还没生效的称呼/名字等应用进存档——同步码永远反映面板上看到的内容
+    if($('#settings').classList.contains('on')) applySettings();
     const code = makeSyncCode();
     lastGenCode = code;
     $('#syncArea').value = code;
     const ok = await copyText(code);
     toast(ok ? '同步码已生成并复制，发给另一台设备即可' : '同步码已生成：长按框框全选复制，发给另一台设备');
   });
-  $('#btnUseCode').addEventListener('click', ()=>{
+  $('#btnUseCode').addEventListener('click', async ()=>{
     const area = $('#syncArea');
-    const code = area.value.trim();
-    if(!code){ toast('先把同步码粘贴到框框里哦'); area.focus(); return; }
+    let code = area.value.trim();
+    if(!code){
+      // 框是空的：尝试直接读剪贴板（安卓 Chrome 会弹权限提示；拒绝、超时或读不到则退回手动粘贴）
+      try{
+        if(navigator.clipboard && navigator.clipboard.readText && window.isSecureContext){
+          const t = await Promise.race([
+            navigator.clipboard.readText(),
+            new Promise(res => setTimeout(() => res(''), 1500)),
+          ]);
+          if(t && t.trim()){ area.value = t.trim(); code = area.value.trim(); }
+        }
+      }catch(e){ /* 读不到就按原来的提示走 */ }
+    }
+    if(!code){ toast('先把同步码粘贴到框框里哦（长按框框 → 粘贴）'); area.focus(); return; }
     if(lastGenCode && code === lastGenCode){ toast('这是本机刚生成的同步码，要发到另一台设备上粘贴导入哦'); return; }
     try{ readSyncCode(code); }catch(err){ toast('导入失败：' + err.message); }
   });
