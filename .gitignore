@@ -13,6 +13,11 @@ node_modules/
 三维原型.html
 建模素材/
 
+# 本地试看用的预览页和检查页，不发布
+薄荷小狗_*预览.html
+柯基精修对比.html
+部件检查.html
+
 # 系统杂项
 Thumbs.db
 Desktop.ini

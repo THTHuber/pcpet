@@ -20,11 +20,12 @@ const dist = join(root, 'dist');
 const NEEDLE = "const APP_BUILD = 'dev';";
 const COS_SDK = 'cos-nodejs-sdk-v5';
 // 桌面图标所需的站点级资源：只在发版时加到页面上，源文件保持单文件（本地打开时没有多余请求）
+// 图标文件名带"corgi"：换脸时改了文件名，手机才不会继续用缓存里的旧图标
 const MARKER = '<!--SITE_ASSETS-->';
 const SITE_ASSETS = [
   '<link rel="manifest" href="manifest.json">',
-  '<link rel="apple-touch-icon" href="icons/icon-180.png">',
-  '<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">',
+  '<link rel="apple-touch-icon" href="icons/corgi-180.png">',
+  '<link rel="icon" type="image/png" sizes="32x32" href="icons/corgi-favicon-32.png">',
 ].join('\n');
 
 // 清空目录里的文件（保留目录本身：Windows 下目录正被别的进程占用时，删目录会报 EPERM，删里面的文件不会）
@@ -50,7 +51,7 @@ function build(outDir, nojekyll){
   writeFileSync(join(outDir, 'index.html'), html);
   writeFileSync(join(outDir, 'build.json'), JSON.stringify({ build }) + '\n');
   cpSync(join(root, 'manifest.json'), join(outDir, 'manifest.json'));
-  cpSync(join(root, 'icons'), join(outDir, 'icons'), { recursive: true, filter: s => statSync(s).isDirectory() || s.endsWith('.png') }); // SVG 是源稿，不上传
+  cpSync(join(root, 'icons'), join(outDir, 'icons'), { recursive: true, filter: s => statSync(s).isDirectory() || s.endsWith('.png') }); // 只带 PNG
   if(nojekyll) writeFileSync(join(outDir, '.nojekyll'), ''); // GitHub Pages：按原样发布，不要经 Jekyll 处理
   console.log('已打包，构建戳：' + build + ' → ' + outDir);
   return build;
