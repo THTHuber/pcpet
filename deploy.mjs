@@ -74,6 +74,10 @@ async function deployCos(){
     Bucket: cfg.Bucket, Region: cfg.Region, Key,
     Body: readFileSync(file), ContentType, ACL: 'public-read', CacheControl: 'no-cache',
   }, (err, data) => err ? reject(new Error(err.message || String(err))) : resolve(data)));
+  await put('manifest.json', join(dist, 'manifest.json'), 'application/manifest+json; charset=utf-8');
+  for(const name of readdirSync(join(dist, 'icons'))){
+    if(name.endsWith('.png')) await put('icons/' + name, join(dist, 'icons', name), 'image/png');
+  }
   await put('index.html', join(dist, 'index.html'), 'text/html; charset=utf-8');
   await put('build.json', join(dist, 'build.json'), 'application/json; charset=utf-8');
   console.log('已上传到腾讯云 COS');
