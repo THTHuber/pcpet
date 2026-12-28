@@ -653,9 +653,10 @@ const CONFIG = {
   /* 智能聊天代理（Cloudflare Pages Function，和个人主页同一个项目）：密钥、人设都在服务端，页面只拿得到这个公开网址；留空 = 关闭智能聊天 */
   aiProxyUrl: 'https://tanh-homepage.pages.dev/api/corgi-chat',
 };
-const APP_VERSION = 'v2.5';            // 给人看的版本号
-const APP_BUILD = '20261228-211542-1c';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
+const APP_VERSION = 'v2.6';            // 给人看的版本号
+const APP_BUILD = '20261229-004256-ec';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
 const SAVE_KEY = 'mint_corgi_save_v1';
+const FEED_COOLDOWN = 60 * 60e3;      // 消化冷却：两顿饭之间的最短间隔（获取食物的速度跟着饱食掉速走，想调难度改这里）
 const SAVE_VERSION = 1;
 
 /* ================= 基础工具 ================= */
@@ -1580,6 +1581,8 @@ const CORPUS = {
   ],
   feed: ['嚼嚼嚼…好吃！你喂的是全世界最香的饭','汪！吃饭饭！你喂我的时候，我的尾巴也是饱的','唔姆唔姆…吃到了幸福牌狗粮，鉴定完毕','谢谢{call}投喂！干饭狗已上线'],
   feedFull: ['嗝…好饱！幸福得想转个圈圈','唔…再吃肚皮就要变成球啦，待会陪我遛遛弯嘛','嗝！你把我养得也太好了，我决定多爱你一点'],
+  feedDigest: ['刚吃完还没消化呢，让我趴会儿～','（摸着圆肚皮）这顿还在消化，过一会儿再喂我嘛','汪…肚子里还有上顿呢，等我消化好了再吃','刚刚才吃过呀，我怕把自己吃成小球球','（把狗盆拱远了一点）现在不饿啦，等我的肚子咕咕叫你再来'],
+  feedSoon: ['（鼻子朝狗盆抽了抽）快啦快啦，等我消化好这顿就饿了','肚子里的饭还没消化完…你晚点再来，我保证吃光光'],
   fetch: ['球球！等我！','接到了接到了！看我的短腿冲刺！','汪！叼回来啦，再扔一次嘛！','这是我最爱的游戏！因为是你扔的'],
   followHint: ['对了，把我们的故事备份一下吧？设置里可以导出存档，我就能永远记得你啦'],
   evolve: {
@@ -1888,6 +1891,10 @@ function feed(){
   if(Beh.busy) return;
   if(S.stats.satiety >= 90){                    // 饱食 ≥90 就不吃啦
     Bubble.say(tpl(pickLine(CORPUS.feedFull)), null, {replace:true}); setExpr('happy', 1500);
+    return;
+  }
+  if(S.stats.satiety >= 40 && Date.now() - (S.stats.lastFeedTs || 0) < FEED_COOLDOWN){   // 刚吃完在消化：不饿（<40）的狗看见饭还是立刻吃
+    Bubble.say(tpl(pickLine(S.stats.satiety < 60 ? CORPUS.feedSoon : CORPUS.feedDigest)), null, {replace:true}); setExpr('normal', 1500);
     return;
   }
   Beh.busy = true; interruptBehave();
