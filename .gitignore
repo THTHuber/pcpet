@@ -18,6 +18,9 @@ node_modules/
 柯基精修对比.html
 部件检查.html
 
+# 智能聊天代理只部署在个人主页的 Cloudflare 项目里，绝不进礼物仓库
+ai-proxy/
+
 # 系统杂项
 Thumbs.db
 Desktop.ini

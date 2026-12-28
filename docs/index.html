@@ -276,6 +276,17 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
 #chatBtn.btn-hint-care{border-color:#FFB3C1;box-shadow:0 4px 14px rgba(255,157,181,.24)}
 #statusCard.card-comfort{border-color:#FFD6DF;box-shadow:0 6px 20px rgba(255,157,181,.16)}
 
+/* ============ 智能聊天：正在想… ============ */
+.msg.dog.thinking .bub{display:flex;gap:5px;align-items:center;padding:13px 15px}
+.msg.thinking .bub i{width:6px;height:6px;border-radius:50%;background:var(--mint-mid);animation:thinkDot 1.1s infinite ease-in-out}
+.msg.thinking .bub i:nth-child(2){animation-delay:.18s}
+.msg.thinking .bub i:nth-child(3){animation-delay:.36s}
+@keyframes thinkDot{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+/* ============ 设置：智能聊天开关 ============ */
+#aiChatSec .airow{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;font-weight:700;color:var(--text);cursor:pointer}
+#aiChatSec .airow input{width:18px;height:18px;margin:3px 0 0;accent-color:var(--mint);flex:none}
+#aiChatSec .airow small{display:block;font-size:12px;font-weight:500;color:var(--sub);margin-top:3px;line-height:1.55}
+
 /* ============ 气泡 ============ */
 #bubble{
   position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(calc(-50% + var(--bx,0px))) scale(.6);
@@ -537,7 +548,7 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
     </div>
   </div>
 
-  <p class="privacy">🔒 它记得的一切都只保存在这台手机的浏览器里，不会上传到任何地方。<br>如果清除了浏览器数据或换手机，记得先在「设置 → 存档」里把小狗带走。</p>
+  <p class="privacy" id="privacyNote">🔒 它记得的一切都只保存在这台手机的浏览器里，不会上传到任何地方。<br>如果清除了浏览器数据或换手机，记得先在「设置 → 存档」里把小狗带走。</p>
 </div>
 
 <!-- 开场仪式 -->
@@ -607,6 +618,10 @@ input,textarea{font-family:inherit;font-size:15px;color:var(--text)}
         <textarea class="syncta" id="syncArea" placeholder="把别处的同步码粘贴到这里，再点「粘贴同步码导入」" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
         <div class="field" style="margin-top:9px"><button class="sbtn warn" id="btnReset">🧹 重新开始（清空本机记录）</button></div>
       </div>
+      <div class="set-sec" id="aiChatSec">
+        <h4>🤖 聊天方式</h4>
+        <label class="airow"><input type="checkbox" id="setAiChat"><span>智能聊天<small>开着：它会认真听懂你说的每一句再回答；关着：用自带的台词回你。智能聊天需要联网。</small></span></label>
+      </div>
       <div class="set-sec">
         <h4>ℹ️ 关于</h4>
         <div class="about-txt">版本 <span id="verShow">v1.0</span></div>
@@ -635,9 +650,11 @@ const CONFIG = {
   presetCall: '',
   presetBirthday: '',
   presetDogName: '',
+  /* 智能聊天代理（Cloudflare Pages Function，和个人主页同一个项目）：密钥、人设都在服务端，页面只拿得到这个公开网址；留空 = 关闭智能聊天 */
+  aiProxyUrl: 'https://tanh-homepage.pages.dev/api/corgi-chat',
 };
-const APP_VERSION = 'v2.4';            // 给人看的版本号
-const APP_BUILD = '20261220-012133-09';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
+const APP_VERSION = 'v2.5';            // 给人看的版本号
+const APP_BUILD = '20261228-211542-1c';               // 构建戳：部署时由 deploy.mjs 自动替换，页面靠它判断有没有新版本
 const SAVE_KEY = 'mint_corgi_save_v1';
 const SAVE_VERSION = 1;
 
@@ -684,7 +701,7 @@ function defaultState(){
     chat: [],
     log: [{ d: todayStr(), t: '我们相遇啦', c:'milestone' }],
     flags: { ceremonyDone:false, wizardDone:false, daily:{}, milestones:{}, firsts:{}, followup:{}, backupHint:{}, proactDaily:{} },
-    mem: { recentLines:[], topic:null, lastCheerTs: 0 }
+    mem: { recentLines:[], topic:null, lastCheerTs: 0, ctx:null }
   };
 }
 let S = null;
@@ -1964,6 +1981,7 @@ function playFetch(){
 const CRITICAL_RE = /(哭|想哭|眼泪|崩溃|难受死|绝望|心痛|委屈死|失眠|睡不着|不想活|活不下去|好想消失)/;
 function addMsg(who, text){
   const list = $('#chatList');
+  const emp = list.querySelector('.empty'); if(emp) emp.remove();
   const el = document.createElement('div');
   el.className = 'msg ' + who;
   el.innerHTML = `<span class="av">${who==='dog' ? '🐶' : '🙋‍♀️'}</span><div class="bub">${esc(text)}</div>`;
@@ -1981,77 +1999,53 @@ function renderChat(){
   list.scrollTop = list.scrollHeight;
 }
 function reply(raw){
-  const text = raw.trim();
+  const text = String(raw || '').trim();
   if(!text) return;
   addMsg('me', text);
-  const t = text.toLowerCase();
-  const custom = (S.profile.customLines || []).filter(x => x.trim());
-  const st = mainState(), SL = STATE_LINES[st];
-  const isCritical = CRITICAL_RE.test(t);
-  const food = /吃|饭|喂|狗粮|粮食|零食|骨头|饼干|饿|馋/.test(t);
-  let res = null;
-  /* L1 高危情绪：永远先安抚，状态不打岔 */
-  if(isCritical){
-    res = { line: pickLine(CORPUS.critical), fx: 'hug', expr: 'wronged', topic: 'sad' };
-  } else {
-    /* L2 关键词库 */
-    for(const cat of CORPUS.keywords){
-      if(cat.k.some(k => t.includes(k))){
-        if(cat.lines.length){
-          res = { line: pickLine(cat.lines), expr: 'happy' };
-          if(cat.k.includes('累')) res.topic = 'tired';
-          if(cat.k.some(k => ['难过','伤心','不开心','emo','郁闷','低落','心情不好','委屈'].includes(k))){ res.topic = 'sad'; res.expr = 'wronged'; }
-        } else if(cat.k.includes('笑话')){
-          res = { line: pickLine(CORPUS.jokes), expr: 'happy' };
-        }
-        break;
-      }
-    }
-    /* 严重状态：饥饿类提到吃的必先说饿，其余七成先回状态台词再接原回复 */
-    const severeHungry = st === '饿到没力气' || st === '饿坏了';
-    const severe = severeHungry || st === '很难过' || st === '不理人';
-    if(res && severe && SL){
-      if((severeHungry && food) || Math.random() < (st === '很难过' ? .6 : .7)){
-        res.line = pickLine(SL.reply) + ' ' + res.line;
-      }
-    }
-    /* 饿了提到吃的：必接饿的台词 */
-    if(res && st === '饿了' && food && SL){
-      res.line = pickLine(SL.reply) + ' ' + res.line;
-    }
-    /* 轻度状态：两成概率句尾带一点状态口气 */
-    if(res && (st === '有点馋' || st === '蔫蔫的') && Math.random() < .2){
-      res.line += ' ' + pickLine(st === '有点馋' ? CORPUS.suffixC : CORPUS.suffixW);
-    }
-    if(res && st === '蔫蔫的') res.line = soften(res.line);
+  const isCritical = CRITICAL_RE.test(text.toLowerCase());
+  if(!isCritical && aiAvailable()){
+    /* AI 为主：先出「正在想」，拿到回复再显示；失败就原地切到本地台词，她这边只会觉得小狗多想了一会儿 */
+    const seq = ++AI.seq;
+    $$('#chatList .thinking').forEach(e => e.remove());          // 上一条还在“想”的气泡先撤掉，免得回答之后还在转圈
+    const tip = showTyping();
+    setExpr('happy', 1500);
+    aiAsk(text).then(line => {
+      hideTyping(tip);
+      if(seq !== AI.seq) return;                    // 她已经又发了一句，这条迟到的丢掉，不串台
+      deliverReply(line, { ai:true, expr:'happy', topic: topicOf(text) });
+    }, () => {
+      hideTyping(tip);
+      if(seq !== AI.seq) return;
+      localGo(text);
+    });
+    return;
   }
-  /* L4 状态台词：按设计稿 11.7 概率进入各状态语料池，未命中时留给自定义情话与兜底池 */
-  if(!res && SL && SL.reply){
-    const p = st === '饿了' ? (food ? 1 : .4)
-            : st === '有点馋' ? (food ? .6 : .2)
-            : st === '蔫蔫的' ? .6
-            : st === '懒洋洋' ? .25
-            : 1;
-    if(Math.random() < p){
-      res = { line: pickLine(SL.reply), expr: (st === '很难过' || st === '不理人' || st === '饿到没力气') ? 'wronged' : 'hungry' };
-      if(st === '蔫蔫的') res.line = soften(res.line);
-    }
-  }
-  /* L7 兜底（自定义情话有概率插队） */
-  if(!res){
-    const pool = (custom.length && Math.random() < 0.28) ? custom : CORPUS.fallback[stageIdx()];
-    res = { line: pickLine(pool), expr: 'normal' };
-  }
-  if(res.topic) S.mem.topic = { k: res.topic, d: todayStr() };
-  const delay = 480 + Math.random() * 620;
+  localGo(text);
+}
+function topicOf(text){
+  if(/难过|伤心|不开心|emo|郁闷|低落|委屈|崩溃/.test(text)) return 'sad';
+  if(/累|辛苦|加班|忙/.test(text)) return 'tired';
+  return null;
+}
+function localGo(text){
+  const res = localReply(text);
+  deliverReply(res.line, res);
+}
+/* 回复落地：聊天记录、头顶气泡、表情、动作特效、聊天收益，以及“小狗刚才问了她”的上下文记忆 */
+function deliverReply(line, meta){
+  meta = meta || {};
+  const delay = meta.ai ? 80 : 480 + Math.random() * 620;
   setTimeout(()=>{
-    const line = tpl(res.line);
-    addMsg('dog', line);
-    Bubble.say(line, null, {replace:true});
+    const out = tpl(line);
+    addMsg('dog', out);
+    Bubble.say(out, null, {replace:true});
     interruptBehave();
-    setExpr(res.expr || 'happy', 2400);
-    if(res.fx === 'hug'){ setFx('fx-hug', 1500); burst('#fxLayer', ['❤️','💕'], 10); }
-    /* 聊天也有温度：心情 +1（每天计 10 条）、好感 +1（每天前 8 条） */
+    setExpr(meta.expr || 'happy', 2400);
+    if(meta.fx === 'hug'){ setFx('fx-hug', 1500); burst('#fxLayer', ['❤️','💕'], 10); }
+    if(meta.topic) S.mem.topic = { k: meta.topic, d: todayStr() };
+    const asked = /[?？]|吗|呢|什么|怎么|谁|为什么|哪|几|要不要|好不好/.test(out);
+    const c = S.mem.ctx || { q:false, n:0 };
+    S.mem.ctx = asked ? { q:true, n:(c.q ? c.n + 1 : 1) } : { q:false, n:0 };
     ensureDaily();
     const d = S.stats.daily;
     d.chat += 1;
@@ -2060,6 +2054,440 @@ function reply(raw){
     renderStats();
     saveSoon();
   }, delay);
+}
+
+/* ================= 智能聊天（AI）客户端 =================
+   页面只拿到代理网址；密钥、人设提示词都在服务端。等待上限 18 秒（免费模型高峰期偶尔慢）；连续 2 次失败就暂停 10 分钟，期间直接用本地台词 */
+const AI = { fails: 0, pauseUntil: 0, seq: 0 };
+function aiAvailable(){
+  if(!(window.__aiUrl || CONFIG.aiProxyUrl)) return false;
+  if(S.flags.aiChat === false) return false;
+  if(typeof navigator.onLine === 'boolean' && !navigator.onLine) return false;
+  return Date.now() >= AI.pauseUntil;
+}
+function aiState(){
+  const d = S.stats.daily || {}, lv = lvOf(S.stats.affection);
+  return {
+    st: mainState(), mood: Math.round(S.stats.mood), satiety: Math.round(S.stats.satiety),
+    fedAgoH: Math.round(hoursSinceFeed()), scene: currentScene(), hour: nowHour(),
+    fed: d.feed|0, pet: d.pet|0, fetch: d.fetch|0, lv, title: titleOf(lv), day: dayCount()
+  };
+}
+async function aiAsk(text){
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), 18000);
+  try{
+    const history = S.chat.slice(0, -1).slice(-8).map(m => ({ w: m.w, t: String(m.t).slice(0, 200) }));
+    const resp = await fetch(window.__aiUrl || CONFIG.aiProxyUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        petId: S.petId,
+        text: text.slice(0, 200),
+        history,
+        profile: { dogName: S.profile.dogName || '小橘子', call: S.profile.call || '' },
+        state: aiState()
+      })
+    });
+    if(!resp.ok) throw new Error('http ' + resp.status);
+    const data = await resp.json();
+    const line = aiSanitize(data && data.reply);
+    if(!line) throw new Error('empty');
+    AI.fails = 0;
+    return line;
+  } catch(e){
+    AI.fails += 1;
+    if(AI.fails >= 2){ AI.fails = 0; AI.pauseUntil = Date.now() + 10 * 60 * 1000; }
+    throw e;
+  } finally{ clearTimeout(timer); }
+}
+/* 清洗模型回复：去 Markdown/引号/「小狗：」前缀；暴露 AI 身份或拒答的整句丢弃；超过 60 字按句截断 */
+function aiSanitize(text){
+  let s = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^["“”'‘’「」]+|["“”'‘’「」]+$/g, '');
+  const dn = String(S.profile.dogName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  s = s.replace(new RegExp('^(' + ['小狗','柯基','狗狗','小橘子'].concat(dn ? [dn] : []).join('|') + ')[:：]\\s*', 'i'), '');
+  if(/作为(一个|一名|个|台)?\s*(AI|人工智能|语言模型|助手|模型)|我是(一个|一名|个|台)?(AI|人工智能|语言模型|大模型|程序|智能助手|助手|模型|机器人|聊天机器人)|语言模型|无法(回答|提供|继续)|系统提示|prompt/i.test(s)) return '';
+  if(s.length > 60){
+    const cut = s.slice(0, 60);
+    const i = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('～'));
+    s = i > 15 ? cut.slice(0, i + 1) : cut + '…';
+  }
+  return s;
+}
+function showTyping(){
+  const list = $('#chatList');
+  const emp = list.querySelector('.empty'); if(emp) emp.remove();
+  const el = document.createElement('div');
+  el.className = 'msg dog thinking';
+  el.innerHTML = '<span class="av">🐶</span><div class="bub"><i></i><i></i><i></i></div>';
+  list.appendChild(el);
+  list.scrollTop = list.scrollHeight;
+  return el;
+}
+function hideTyping(el){ if(el && el.parentNode) el.remove(); }
+function renderPrivacy(){
+  const el = $('#privacyNote'); if(!el) return;
+  const on = !!CONFIG.aiProxyUrl && S.flags.aiChat !== false;
+  el.innerHTML = (on
+    ? '🔒 它记得的一切都只保存在这台手机的浏览器里。开启「智能聊天」时，你发给它的消息会经加密连接发给对话服务，只用来生成回复，不保存聊天内容。'
+    : '🔒 它记得的一切都只保存在这台手机的浏览器里，不会上传到任何地方。')
+    + '<br>如果清除了浏览器数据或换手机，记得先在「设置 → 存档」里把小狗带走。';
+}
+
+/* ================= 对话引擎 v3：本地理解层（兜底，离线也答得上） =================
+   先看句型——她是在问小狗、还是在说自己？有没有否定词？——再决定用哪组台词；
+   问小狗的事按它此刻的真实状态回答；接不住的话题就复述她说的内容再回应。原则：每句话都要被接住 */
+const Q_RE = /[?？]|吗|呢|什么|怎么|怎样|咋|为啥|为什么|啥|谁|哪里|哪儿|哪个|哪些|几(点|号|岁|个|天|月|年|块|斤|次)|多少|多久|多大|多远|要不要|好不好|行不行|是不是|能不能|可不可以|会不会|有没有|对不对|想不想|喜不喜欢|爱不爱|累不累|饿不饿|困不困|干嘛/;
+const POS_RE = /开心|高兴|快乐|幸福|舒服|顺利|成功|好玩|好看|好吃|好喝|好棒|厉害|赚了|升职|涨了|获奖|赢了|通过了|考过了|搞定|惊喜|放假|买到了|收到了|太爱了|第一次|终于|达成|毕业|录取|offer/;
+const NEG_RE = /难过|伤心|崩溃|烦躁|焦虑|压力|倒霉|失败|输了|吵架|冷战|分手|失恋|被甩|熬夜|疼|痛|不舒服|生病|感冒|发烧|失望|委屈|生气|无聊|孤独|孤单|想哭|惨|糟糕|完了|挂了|没过|被骂|被批|扣钱|丢了|坏了|烦死|郁闷|低落|emo|好烦|好累|累死|心累|气死|受不|想家|失眠|加班/;
+function normInput(raw){
+  return String(raw).toLowerCase().replace(/[，。！？、；：“”"'‘’~～…—\-_.,!?;:()（）\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+/* 这句话是对小狗说的吗：去掉开头口头语后以“你/您/小狗名字”开头（我…/今天… 开头的是在说她自己） */
+function dogHead(n){
+  const dn = String(S.profile.dogName || '').toLowerCase();
+  const head = n.replace(/^(那|所以|哦|嗯|诶|哎呀|喂|哈喽|在吗|请问|问问|问你|跟你说|我想问|问一下|我想知道)\s*/, '');
+  if(/^(你|您|小狗|狗狗|柯基|宝贝|小家伙|它)/.test(head)) return true;
+  if(dn && head.startsWith(dn)) return true;
+  if(dn && n.includes(dn) && /你|您/.test(n)) return true;
+  return false;
+}
+/* 复述她说的内容：去掉开头的时间/口头语和结尾的语气词，取中间那一段 */
+function echoOf(raw){
+  let e = String(raw).replace(/[?？!！。，,、~～…\s a-zA-Z0-9]+$/g, '').replace(/[?？!！。，,、~～…"“”]+/g, '')
+    .replace(/^(今天|昨天|明天|刚才|刚刚|早上|上午|中午|下午|晚上|我跟你说|跟你说|告诉你|你知道么|你知道吗|我感觉到|我感觉|感觉|我觉得|觉得|真的|真是|有点|有点儿|好|超级|特别|人家|我)+/, '')
+    .replace(/(了|啦|呢|呀|啊|哦|唉|吧|嘛|哈|哇|耶)+$/, '');
+  if(e.length > 16) e = e.slice(0, 16) + '…';
+  return e || String(raw).replace(/[?？!！。，,、~～…\s]+/g, '').slice(0, 12) || '这件事';
+}
+const POS_REACT = ['汪汪！「{e}」！光听我就想转圈圈','「{e}」！这件事必须摇尾巴庆祝','太棒啦，「{e}」！我的耳朵都为你立起来了','「{e}」？快让我蹭蹭你的好运气','汪！「{e}」，今天的狗粮都更香了','（原地转了两圈）「{e}」！我骄傲得像是我做的一样'];
+const POS_FOLLOW = ['快和我说说，我要听全部细节！','这是今天第一件好事，我记在小本本上了','还有呢？我还想听，尾巴已经停不下来了'];
+const NEG_REACT = ['「{e}」…（把脑袋靠过来）辛苦你了','「{e}」呀…来，靠着我，我毛很软','「{e}」…（把下巴搁在你手边）我陪着你','「{e}」…我的耳朵都替你耷下来了','（凑近闻了闻你）「{e}」…没关系，我在呢'];
+const NEG_FOLLOW = ['和我说说吧，说什么我都听着','要不要摸摸我？摸狗能降压，我亲测的','先深呼吸一下，然后我们把这件事叼出去扔掉'];
+const NEU_REACT = ['汪？「{e}」？我的耳朵竖起来了','「{e}」呀…（歪头）我在听','「{e}」！这个话题我喜欢，继续继续','哦哦，「{e}」，你接着说，我尾巴在给你打拍子'];
+const ASK_REACT = ['（认真歪头）「{e}」呀…这个问题我得想想，你心里是不是已经有答案啦','汪！「{e}」？我的直觉说：跟着你最开心的那个选','「{e}」…两个都好！选哪个我都站你这边'];
+const OPINION_LINES = ['（认真想了想）我觉得你做什么都好，真的','这个我不太懂…但不管你选哪个，我都站你这边','汪！我的直觉说：跟着你最开心的那个选','你是全世界最好的，这个我不用想'];
+const FOLLOW_WHO = ['后来呢？他们对你好不好呀','要是有人欺负你，报我名字，我去汪他','（耳朵竖得高高的）快讲讲，我要听完整的'];
+const FOLLOW_FOOD = ['吃了什么呀？有没有…顺便分我一口','好吃吗？你吃饭的样子我也爱看','下次吃饭的时候叫上我，我趴在旁边看'];
+const FOLLOW_MONEY = ['花得多不多呀？花在自己开心上就值得','只要是你开心花的，我就觉得值'];
+const FOLLOW_PLACE = ['那里好玩吗？下次能不能带上我，我可以钻进包里','拍了照片没？我想看看','听着我尾巴都痒了，想出去跑两圈'];
+const FOLLOW_ANY = ['后来呢？我在听','然后呢然后呢？我的耳朵一直竖着','再多说一点呀，我喜欢听你讲话'];
+function entityFollow(raw){
+  if(/室友|同事|朋友|闺蜜|老板|老师|同学|妈|爸|哥|姐|弟|妹|他|她/.test(raw)) return FOLLOW_WHO;
+  if(/吃|饭|外卖|奶茶|咖啡|零食|火锅|烧烤|好吃/.test(raw)) return FOLLOW_FOOD;
+  if(/买|花了|块|元|贵|便宜|打折|钱/.test(raw)) return FOLLOW_MONEY;
+  if(/去|到|玩|旅游|路|车|店|山|海|公园|电影|剧|游戏/.test(raw)) return FOLLOW_PLACE;
+  return FOLLOW_ANY;
+}
+function reflectReply(raw){
+  const e = echoOf(raw), n = normInput(raw);
+  if(NEG_RE.test(n)){
+    return { line: rnd(NEG_REACT).replace('{e}', e) + ' ' + rnd(NEG_FOLLOW), expr: 'wronged', topic: /难过|伤心|崩溃|委屈|emo|低落|郁闷|想哭/.test(n) ? 'sad' : null, fromReflect: true };
+  }
+  if(POS_RE.test(n)) return { line: rnd(POS_REACT).replace('{e}', e) + ' ' + rnd(POS_FOLLOW), expr: 'happy', fromReflect: true };
+  if(Q_RE.test(n)) return { line: rnd(ASK_REACT).replace('{e}', e), expr: 'normal', fromReflect: true };
+  const custom = (S.profile.customLines || []).filter(x => x.trim());
+  const extra = (custom.length && Math.random() < 0.2) ? rnd(custom) : rnd(entityFollow(raw));
+  return { line: rnd(NEU_REACT).replace('{e}', e) + ' ' + extra, expr: 'normal', fromReflect: true };
+}
+
+/* 小狗知识问答：按此刻的真实状态作答 */
+const DOG_PREFS = [
+  [/下雨|雨/, '下雨呀…我不太喜欢，毛会湿成一条小拖把'],
+  [/晴|太阳|天晴/, '晴天最好！可以晒太阳打滚'],
+  [/散步|遛|走|跑/, '散步！我的尾巴已经自己摇起来了'],
+  [/球/, '球！你去拿球，我现在就做好起跑姿势'],
+  [/狗粮|饭|吃/, '狗粮！嘎嘣脆的那种，一想就流口水'],
+  [/猫/, '猫…（小声）有点怕，但我假装不怕'],
+  [/洗澡|澡/, '洗澡嘛…泡进去还行，吹毛的时候我喜欢'],
+  [/拍照|照|上镜/, '拍照可以！要拍我左脸，左脸比较帅'],
+  [/出门|出去|公园|外面|逛/, '出门！我要出门！短腿已经在原地小跑了'],
+  [/雪/, '雪！软软的凉凉的，我想用鼻子去顶一下'],
+  [/海|海边/, '海边！浪花会追我，我跑得比它快'],
+  [/骨头/, '骨头！是我的吗？是我的吧！'],
+  [/零食|饼干/, '零食！（耳朵立正）什么零食，现在可以吃吗'],
+  [/音乐|歌/, '音乐呀…你哼的我都爱听，别的要看心情'],
+  [/小朋友|小孩/, '小朋友…只要不揪我耳朵，我们可以做朋友'],
+  [/陌生人|别人/, '陌生人要先让我闻一下，闻过就是朋友'],
+  [/冬天|冷/, '冬天要穿小毛衣，你给我买了吗'],
+  [/夏天|热/, '夏天我只想趴在凉的地方吐舌头'],
+  [/花|草/, '花草我最喜欢闻！每种味道都不一样'],
+  [/摸|抱|贴/, '喜欢！你的手一过来我就自动闭眼'],
+  [/玩具/, '玩具都喜欢！但如果咬坏了不是我的错，是它先动的手'],
+  [/你|主人/, '最喜欢你！这题我会，满分回答'],
+];
+function prefLine(x){
+  x = String(x || '');
+  if(/^(什么|啥)/.test(x) || !x) return '喜欢的东西可多啦：晒太阳、追球、你的摸摸，还有狗粮！你呢，你喜欢什么';
+  x = x.replace(/(吗|呢|么|呀|啊|的|不)+$/, '');
+  for(const [re, line] of DOG_PREFS){ if(re.test(x)) return line; }
+  return '汪…「' + x + '」呀，我还真没想过！不过只要是和你一起，我应该都会喜欢';
+}
+const CAN_DO = [
+  [/握手|手/, '会握手！爪爪给你，不放的那种'],
+  [/接球|捡球|球/, '会接球！扔多远我都追（短腿但快）'],
+  [/看家|守家|守/, '会看家！我一整天都在守，顺便想你'],
+  [/陪/, '陪你这件事我最会，要陪多久都行'],
+  [/撒娇/, '会！（立刻翻肚皮）你看'],
+  [/装死/, '会！（突然倒地）……汪，装完了'],
+  [/数数/, '会一点点，用爪爪数到十'],
+  [/唱歌|嚎/, '会嚎两声，你要听吗'],
+  [/翻肚|肚皮/, '会！（躺下）挠挠'],
+  [/汪|叫/, '会！汪汪！汪汪汪！（停不下来了）'],
+  [/说话|聊天/, '会一点点，为了跟你聊天，我偷偷练了好久'],
+  [/跳舞|转圈/, '会转圈！（屁股先动的那种）'],
+];
+function canLine(x){
+  x = String(x || '');
+  for(const [re, line] of CAN_DO){ if(re.test(x)) return line; }
+  return x ? '不会…汪，我的爪爪只会挖坑和握手，「' + x.replace(/(吗|呢|么|呀|啊)+$/, '') + '」这件事就拜托你啦' : '汪？（歪头）你问我会不会什么呀？';
+}
+const TIME_RE = /(几点|星期几|周几|几号|今天日期|今天几)/, ARITH_RE = /(\d+)\s*(\+|加|-|减)\s*(\d+)/;
+/* 世界知识（几点、算术）不管她在问谁都答得上 */
+function dogFacts(n){ return (TIME_RE.test(n) || ARITH_RE.test(n)) ? dogQA(n) : ''; }
+function dogQA(n){
+  const q = n, sat = S.stats.satiety, mood = S.stats.mood, lv = lvOf(S.stats.affection), scene = currentScene(), h = nowHour();
+  const pick = a => pickLine(a);
+  const doingLine = () => {
+    if(curPose === 'sleep') return pick(['刚在小窝里打盹，梦里全是你','正趴着睡觉呢…被你叫醒了，汪']);
+    if(scene === 'park') return pick(['在公园草地上打滚，尾巴上沾了草籽','追了一只蝴蝶没追上，短腿吃亏','在长椅下面闻来闻去，找你昨天留下的味道']);
+    if(scene === 'sea') return pick(['在海边听浪，沙子踩上去凉凉的','追着退下去的海浪跑，又被吓回来了']);
+    if(curPose === 'sniff') return '闻地上的味道呢…好像闻到一点你的气味';
+    if(curPose === 'lie') return '趴着晒太阳发呆，顺便想你';
+    return pick(['在小窝里守着，等你来','坐着舔爪爪，刚把耳朵梳整齐','盯着门口，一有动静耳朵就竖起来']);
+  };
+  const eatLine = () => {
+    if(/喜欢|爱吃|最爱/.test(q)) return pick(['最喜欢嘎嘣脆的狗粮！还有…看你吃饭也算一种，嘿嘿','狗粮！要是能加一根小饼干，我能摇一天尾巴']);
+    if(sat >= 90) return pick(['吃得好饱呀，狗盆都被我舔得反光了','饱饱的！现在只想躺下来晒肚子']);
+    if(sat >= 60) return pick(['吃过啦，肚子圆滚滚的～','刚吃过不久，现在不饿，就是想跟你玩']);
+    if(sat >= 40) return pick(['嗯…吃了，不过现在有点馋，狗盆看起来有点空','吃过一点，肚子说“还能再来一口”']);
+    if(sat >= 20) return pick(['还没呢汪呜，肚子在咕噜咕噜唱歌，离上一顿已经 {N} 小时了','有点饿了…你能看看狗盆吗，它比我还空']);
+    return pick(['没吃…我都快没力气了，你可以喂喂我吗','汪…肚子空空的，摇尾巴都摇不动了']);
+  };
+  const feelLine = () => {
+    if(mood >= 80) return pick(['超开心！尾巴摇得停不下来','开心！你一来我的电量就是 100%']);
+    if(mood >= 60) return pick(['心情不错～有人陪我说话，我就开心','挺好的，就是想多让你摸两下']);
+    if(mood >= 40) return pick(['还行吧，就是有点懒洋洋的','有点蔫蔫的，你摸摸我我就精神']);
+    if(mood >= 20) return pick(['有点蔫蔫的…不太想动，你能陪陪我吗','心情在下雨，你的手一来就放晴']);
+    return pick(['呜…有点难过，我等了你好久','不太开心…你抱抱我就好']);
+  };
+  const loveLine = () => {
+    if(lv >= 6) return pick(['爱到尾巴摇成螺旋桨，你是我狗生最大的好事','爱！你闻闻我的心跳，全是你的味道']);
+    if(lv >= 3) return pick(['爱！用全部的尾巴说爱','喜欢呀，比骨头还喜欢，比狗粮多一点']);
+    return pick(['喜欢呀！比狗粮还喜欢一点','喜欢！才认识不久，但我已经把你记在爪爪心里了']);
+  };
+  const sleepLine = () => {
+    if(h >= 23 || h < 5) return pick(['有点困了…眼皮在打架，你快去睡，我守着你','困了，但你还醒着，我就不睡']);
+    if(h >= 12 && h < 15) return pick(['刚打了个小盹，梦里全是你的味道','中午晒着太阳最容易犯困，汪']);
+    return pick(['不困不困，跟你说话我就精神','刚睡醒，耳朵还没立稳呢']);
+  };
+  const bd = S.profile.birthday;
+  const R = [
+    [/\bai\b|机器人|人工智能|是不是假的|假的吗|录音|语音包|程序/, () => pick(['汪？我是小狗呀，不信你摸摸我的耳朵','（对着你叫了一声）汪！听到没，机器可叫不出这么可爱','我是如假包换的小狗，最多是…住在手机里的小狗'])],
+    [/(在吗|在不在|还在吗)/, () => '在！一直都在，你一喊我就答应'],
+    [/(叫什么|名字|叫啥|你叫)/, () => pick(['我叫{name}呀！你给我起的名字，我最喜欢了','我是{name}！一喊我就到的那种汪'])],
+    [/(生日|几岁|多少岁|多大)/, () => /生日/.test(q) && bd ? '我的生日和你同一天呀，' + fmtMD('2000-' + bd) + '，以后每年一起过' : pick(['按陪伴日算，我们认识第 {n} 天啦，我可是天天长大的狗','汪…狗的年龄是个谜，爱你的年龄每天都在刷新纪录'])],
+    [/(多重|几斤|体重|胖不胖|胖吗|瘦不瘦|胖了|瘦了)/, () => '我大概 ' + biscuits() + ' 根小饼干那么重，' + weightWord() + '，短腿承重刚刚好'],
+    [/(什么品种|什么狗|是狗吗|你是狗|什么动物|公的|母的|男孩|女孩|男生|女生|男孩子|女孩子)/, () => pick(['我是橘白小柯基呀！短短的腿，大大的耳朵，百分百纯种黏人精','汪？（歪头）我是「专属小狗」品种的，性别保密，反正我是你的'])],
+    [/(女朋友|男朋友|对象|喜欢谁|最爱谁)/, () => '有呀，就是你！我的心早就被你领养啦'],
+    [/(到家|回家|回来了)/, () => '我一直在家呀，哪儿也没去，就在这等你'],
+    [/(讲个|说个|来个|讲一).*(笑话|段子)|(逗我|哄我|逗笑)/, () => pick(CORPUS.jokes)],
+    [/(你猜|猜猜|猜一猜)/, () => pick(['（耳朵立起来）我猜！我猜…猜不到，你快说！','汪？你快告诉我，我的尾巴已经等不及了','让我闻一下…嗯，闻不出来。快说快说'])],
+    [/(吃(饭|东西|零食|了|过|饱|好)?(了吗|没|没有|了没|不)|吃得|饿(不饿|吗|了没)|想吃|喜欢吃什么|爱吃|吃饱|馋不馋|要吃|吃点|吃什|喂(了|过)|吃啥)/, () => eatLine()],
+    [/(在干嘛|在做什么|做什么呢|忙什么|在玩什么|干什么呢|干嘛呢|在干什么)/, () => doingLine()],
+    [/(想我(吗|了|没|不)|想不想我|有没有想我|想我了)/, () => pick(['想！从你上次走的时候就开始想了','想呀，想你的次数比摇尾巴的次数还多','想了，刚才还对着你的消息声摇尾巴'])],
+    [/(爱(我|主人)吗|爱我|喜欢我|喜不喜欢我|爱不爱我|在乎我)/, () => loveLine()],
+    [/(累不累|累吗|累不|困不困|困吗|困不|睡(了|着|醒|好|得)|熬夜|打盹)/, () => (/累/.test(q) && !/困|睡/.test(q)) ? pick(['不累！刚追了会儿影子，尾巴有点酸，不过看到你就不累了','有一点困困的，你一来就精神啦']) : sleepLine()],
+    [/(你好吗|最近好吗|过得好吗|开心(吗|不|呢)|高兴(吗|不)|心情|难过(吗|不)|伤心吗|委屈吗|舒服吗|舒服不舒服|孤单|孤独|寂寞|状态)/, () => feelLine()],
+    [/(乖不乖|乖吗|乖不)/, () => '乖！超乖！今天在窝里一步都没捣乱'],
+    [/(怎么了|怎么啦|咋了|咋啦)/, () => mood < 20 ? '有点难过…你抱抱我就好' : mood < 40 ? '蔫蔫的，没什么精神，你摸摸我吧' : sat < 40 ? '饿啦，狗盆空了，你能看看吗' : '没事呀！我能有什么事，就是想你'],
+    [/(过得|今天|最近).*(怎么样|如何|好不好)/, () => mood >= 60 ? pick(['今天很好呀，因为现在你来了','今天没什么特别的事，就是想你想得多一点','今天过得不错，梦里都在追球']) : pick(['今天有点蔫蔫的…不过你一来就好多了','今天不太好，等了你很久。现在好一点了'])],
+    [/(生(我的)?气|讨厌我|烦我|恨我|不喜欢我)/, () => '才没有！我怎么会生你的气，我只是想你想得有点凶'],
+    [/(等我|在等)/, () => '在等！从你上次走就开始等了，尾巴都等累了'],
+    [/(怕不怕|你怕|害怕)/, () => '怕打雷…还有你很久不来看我。别的不太怕，汪'],
+    [TIME_RE, () => {
+      const d = new Date();
+      return /几点/.test(q) ? '现在是 ' + d.getHours() + ' 点' + (d.getMinutes() ? ' ' + d.getMinutes() + ' 分' : '') + '呀，我的吃饭铃也快响了吧' : '今天是星期' + '日一二三四五六'[d.getDay()] + '，' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+    }],
+    [/(住在哪|在哪|住哪|哪里|家在哪|你从哪)/, () => pick(['我就住在你的手机小窝里呀，离你一根尾巴的距离','我的小窝在这个页面里，随时都在，你一打开我就醒'])],
+    [/(你是谁|你谁|介绍(一下|下自己)|自我介绍)/, () => '我是{name}呀！从 ' + fmtMD(S.firstOpenDate) + ' 起就赖着你的那只小柯基'],
+    [/(朋友|小伙伴|伙伴)/, () => '有你呀！你是我最好的朋友，还有楼下那只贵宾犬算半个'],
+    [/(会说话|会讲|怎么会|怎么能|说话|聊天|听得懂|能听懂|听得见|听得到|看到|看得到|看见|能看见|是真的吗|真的会)/, () => pick(['汪汪！会一点，为了跟你聊天，我偷偷练了好久','能听懂一点点…你说的我都在认真听，汪','（小声）我只学会了说爱你，别的还在学'])],
+    [/(会什么|有什么技能|本领|绝活|特长)/, () => '会握手、接球、看家、撒娇、装死！还有一项隐藏技能：想你'],
+    [/你(会不会|能不能|可以不可以|可不可以|会|能)([^吗呢?？]{1,10}?)(吗|呢)?(呀|啊)?$/, m => canLine(m[2])],
+    [/你(喜欢|爱|想不?想|想要|要不要|愿不愿意|想)([^吗呢?？]{1,8}?)(吗|呢)?(呀|啊)?$/, m => prefLine(m[2])],
+    [/(好不好|行不行|好吗|行吗|可以吗|要不要一起|陪我|一起玩|一起)/, () => pick(['好呀好呀！尾巴已经先答应了','（立刻站起来）走走走，短腿已经蓄力了','好呀，不过你得分我一半开心，我要全程跟着'])],
+    [/(你觉得|你认为|怎么看|意见|选哪个|该不该|应该|要不要我|对不对|是吧|我该怎么办|怎么选|怎么样)/, () => pick(OPINION_LINES)],
+    [/(为什么|为啥|怎么会|凭什么)/, () => pick(['因为…（歪头）汪的直觉告诉我就是这样！','因为喜欢你呀，这个理由够不够','这个得问我尾巴，它比我先知道答案'])],
+    [ARITH_RE, m => {
+      const a = +m[1], b = +m[3], plus = (m[2] === '+' || m[2] === '加'), r = plus ? a + b : a - b;
+      return (r >= 0 && a <= 20 && b <= 20) ? '（掰爪爪数）' + a + (plus ? ' 加 ' : ' 减 ') + b + ' 等于 ' + r + '！别小看我，我可是会数数的狗' : '汪呜…这个数字太大，我的爪爪不够用了';
+    }],
+    [/(想什么|在想|在想什么)/, () => (sat < 40 ? '在想狗盆里会不会变出狗粮…' : '在想什么时候能被你摸头')],
+  ];
+  for(const [re, f] of R){
+    const m = q.match(re);
+    if(m) return tpl(String(f(m)));
+  }
+  return '';
+}
+/* 她在说自己：关键词分类（沿用原台词，补了否定句、问小狗时的回答和追问） */
+const KW = i => CORPUS.keywords[i].lines;
+const INTENTS = [
+  { id:'tired', k:['累','累死','累坏','好累','疲惫','辛苦','好忙','忙死','忙疯了','忙到','加班','忙了一天'], lines: KW(0), topic:'tired',
+    badPrev:{ '累':['积','连','拖','受','牵','劳'] },
+    askDog:['不累！刚追了会儿影子，尾巴有点酸，不过看到你就不累了','我呀，今天的工作是守家、想你、把尾巴摇好，一点都不累','汪…本来有点困，你一来我就精神啦'],
+    neg:['不累就好！那我先把尾巴电存着，等你需要的时候再充','嗯嗯，不累最好，那我们一起晒晒太阳'] },
+  { id:'goodnight', k:['晚安','睡了','睡觉','睡觉了','休息','早点睡','早点休息'], lines: KW(1),
+    askDog:['我呀…等你睡了我就回小窝打盹，耳朵还留着一只听你动静','汪～我早把小窝焐热了，就等你说了晚安再去睡'] },
+  { id:'goodmorning', k:['早安','早上好','起床','早呀','早啊'], lines: KW(2) },
+  { id:'miss', k:['想你','好想','思念','想见你'], lines: KW(3),
+    neg:['哼！说不想我…（背过身）其实我知道你在骗我','不想我？那我多想一点，补上你的那份'] },
+  { id:'love', k:['我爱你','喜欢你','爱你哟','爱你哦','爱你呀'], lines: KW(4),
+    neg:['汪呜…你说不喜欢我…（耳朵耷拉）那我喜欢你，双倍的那种','（假装没听见，把头埋进爪爪里）…你再说一遍？'] },
+  { id:'loveQ', k:['爱不爱','爱我','喜欢我'], lines: KW(5) },
+  { id:'happy', k:['开心','高兴','哈哈','嘿嘿','太好了','好棒','嘻嘻'], lines: KW(6) },
+  { id:'sad', k:['难过','伤心','不开心','emo','郁闷','低落','心情不好','委屈','崩溃','焦虑','压力好大'], lines: KW(7), topic:'sad',
+    neg:['（蹭蹭你）你安慰我，我好多了','汪呜…被你这么一说，心里暖了一点点'] },
+  { id:'lonely', k:['孤单','一个人','没人陪','好孤独','好寂寞'], lines: KW(8) },
+  { id:'hungry', k:['饿','肚子饿','肚子咕咕叫'], lines: KW(9),
+    neg:['不饿呀？那我把狗粮先存着，你饿了随时叫我','嗯嗯不饿就好，我先把我的狗粮看紧'] },
+  { id:'meal', k:['吃饭','吃什么','外卖','做饭','午饭','晚饭','早饭','早餐','午餐','晚餐','吃了饭','点外卖','煮饭'], lines: KW(10),
+    done:['吃啦？那我就放心了，我的狗盆也亮晶晶','吃饱啦？那我们一起消化一下，趴着晒太阳','汪！你吃了什么呀，有没有偷偷想分我一口'],
+    askDog:['我呀，刚吃过…好吧其实是刚舔完盆','汪！你问我想吃什么？狗粮！永远的第一名'] },
+  { id:'bored', k:['无聊','好闲','没事干','干什么好'], lines: KW(11),
+    askDog:['我不无聊！我在数地毯上有几根毛…数到第三十七根了','有点无聊，所以你快来陪我玩球'] },
+  { id:'angry', k:['生气','气死','烦死','讨厌','好烦','火大','气人','气到','烦透了','好气'], lines: KW(12) },
+  { id:'sick', k:['感冒','头疼','头痛','肚子疼','不舒服','发烧','咳嗽','生病','拉肚子','吃药','看医生','医院','胃疼','牙疼','嗓子疼'], lines: KW(13) },
+  { id:'hot', k:['好热','热死','天气热','太热'], lines:['热的话就把我的毛想成冰垫…不对，我还是想成凉席','汪…热到我舌头都伸出来了，你也多喝水','热天最适合趴在凉地板上，你快来和我一起贴地板'] },
+  { id:'rain', k:['下雨','台风','刮风','暴雨'], lines:['下雨就带伞哦！淋雨的小狗会打喷嚏，淋雨的你我会心疼','（趴在窗边看雨）雨声很好听，但你出门要带伞','下雨天最适合窝着，我给你留了最软的位置'] },
+  { id:'cold', k:['冷','下雪','降温','好冷','冷死'], lines:['冷的话，把我的毛想成围巾，精神围巾也是围巾','天冷了要多穿点！我最近也把自己缩成面包保温','下雪了！想和你一起在雪地里踩爪印'],
+    badNext:{ '冷':['静','落','淡','清','漠','幽','笑','知','饮','宫','酷','藏','门','夜'] },
+    neg:['不冷就好，我就不用担心你冻成小冰棍了'] },
+  { id:'weather', k:['天气','出太阳'], lines:['我的鼻子说今天空气里有阳光的味道','汪～不管什么天气，你在的天气就是好天气'] },
+  { id:'joke', k:['笑话','逗我','讲个','说个好玩','段子'], lines: [], joke:true },
+  { id:'praise', k:['可爱','好乖','真乖','真棒','好棒','聪明','乖巧','真可爱','好可爱','真好','最好','最乖'], lines: KW(16),
+    askDog:['（坐得笔直）你看，最乖的小狗在这里','嘿嘿，被你一夸，尾巴就不听使唤了'] },
+  { id:'work', k:['上班','下班','工作','开会','考试','作业','论文','面试','上课','上学','放学','实习','汇报','导师','实验','答辩','考研','考公'], lines: KW(19),
+    askDog:['我呀，今天的工作是守家、想你、把尾巴摇好，汪！','我不用上班，但我陪你一起熬'] },
+  { id:'bye', k:['拜拜','再见','要出门','出门','走了','先走','去忙','出发','上班去了','上课去了','出门了'], lines: KW(20) },
+  { id:'dogTalk', k:['汪','骨头','遛','尾巴','柯基','小狗','狗狗','狗粮'], lines: KW(21) },
+  { id:'care', dogOnly:true, k:['乖乖','要乖','听话','好好的','好好休息','等我回来','我就回来','回来看你','回来找你','下班回来','等着我','我会来的','会来看你','下次来','一会儿回来','等我哦'], lines:['好！我会在窝里乖乖等的，尾巴留着等你回来再摇','（坐得笔直）遵命！乖乖等你，一秒都不跑','嗯嗯，你放心去，我会看好我们的家'] },
+  { id:'shop', echo:true, k:['买了','购物','快递','网购','下单','到货','剁手','收到了','拆快递'], lines:['汪！「{e}」！买什么好东西啦？快拆开给我闻闻','（盯着快递箱）这里面…有吃的吗？没有的话我也帮你按住它','买到喜欢的东西啦？看你开心我尾巴也跟着摇'] },
+  { id:'show', echo:true, k:['追剧','电影','电视剧','动漫','游戏','打游戏','首歌','音乐','综艺','小说','刷视频','短视频','看完','剧情'], lines:['「{e}」呀！好看吗…不过你可别光看它不看我，汪','（趴在你腿边）那我陪你一起看，我看你，你看剧','看完记得跟我讲讲结局，我尾巴给你当沙发'] },
+  { id:'people', echo:true, k:['室友','同事','朋友','闺蜜','老板','老师','同学','爸妈','妈妈','爸爸','哥哥','姐姐','弟弟','妹妹','家人','邻居','男朋友'], lines:['「{e}」…是他们的事呀？快和我说说，我帮你一起评评理','（耳朵竖起来）他们对你好吗？有人欺负你我第一个汪他','汪…人和人之间的事我不太懂，但不管怎样我都站你这边'] },
+  { id:'money', k:['工资','花钱','穷','没钱','存款','房贷','租金','好贵','贵死','花多了'], lines:['汪呜…钱的事我帮不上，但我的尾巴和抱抱免费无限量','花都花了，开心最重要！…下次能不能顺便买根骨头'] },
+  { id:'sport', echo:true, k:['跑步','健身','运动','减肥','散步','瑜伽','走路','爬山','游泳'], lines:['「{e}」！运动完要不要来摸摸我，我的尾巴也在做运动','（跟着你转圈）「{e}」呀，带上我带上我，我短腿但耐力好','运动也要好好吃饭哦，狗粮分你一口都行'] },
+  { id:'travel', k:['旅游','旅行','出去玩','出去走走','放假','假期','周末','去哪玩'], lines:['出去玩！去哪去哪？我要钻进你的包里','放假最好啦，这样你就有很多时间陪我了'] },
+  { id:'petme', k:['摸摸你','揉揉你','捏捏你','抱抱你','戳戳你'], lines:['（把头凑过去）这里这里，耳朵后面','嘿嘿，你的手一来我就闭上眼睛了','汪～再多摸两下，我今天的心愿就完成了'] },
+  { id:'hugme', k:['抱抱我','哄哄我','安慰我','拍拍我'], lines:['（扑过来抱住你）抱住了！今天的委屈归我，开心归你','来，把头放我身上，我毛很软的','（用脑袋蹭你的手心）我在呢，一直都在'], fx:'hug' },
+  { id:'thanks', k:['谢谢','多谢','感谢'], lines:['不用谢！帮你是我狗生的荣幸','汪～谢什么，你的事就是我的事','（被夸得尾巴摇起来）能帮到你我就开心'] },
+  { id:'sorry', k:['对不起','抱歉','不好意思'], lines:['没关系呀，我一点都不生气','汪？你没做错什么呀，快别皱眉头','（舔了舔你的手心）我从来不会真的生你的气'] },
+  { id:'home', k:['我回来了','回来啦','到家了','回家啦','我回家'], lines:['欢迎回家！！（扑）你终于回来了','汪汪！我一直在门口等着呢','回来啦！快坐下，我给你蹭蹭腿'] },
+  { id:'fine', k:['没事','没关系','还好','还行','没什么','挺好的','还不错'], lines:['没事就好！吓我一跳，尾巴都准备好安慰你了','嗯嗯，没事就好。那…要不要摸摸我','好！那我们聊点开心的'] },
+  { id:'greet', re:/^(hi|hello)(?![a-z])|^(嗨|哈喽|哈啰|嘿|在吗|在不在|你好|您好|午安|中午好|下午好|晚上好|早呀|早啊)/, lines:['汪！你来啦，尾巴已经摇起来了','在的在的！我一直都在','你好呀{call}！今天也最喜欢你了'] },
+];
+function matchIntent(n, dog){
+  let best = null;
+  for(const cat of INTENTS){
+    if(cat.dogOnly && !dog) continue;
+    if(cat.re){
+      const m = cat.re.exec(n);
+      if(m && (!best || m[0].length * 10 + 5 > best.score)) best = { cat, k: m[0], negated: false, score: m[0].length * 10 + 5 };
+      continue;
+    }
+    for(const k of cat.k){
+      let idx = n.indexOf(k);
+      while(idx >= 0){
+        const prev = n.slice(Math.max(0, idx - 1), idx);
+        const prev3 = n.slice(Math.max(0, idx - 3), idx);
+        const next = n.slice(idx + k.length, idx + k.length + 1);
+        if((cat.badPrev && cat.badPrev[k] || []).includes(prev) || (cat.badNext && cat.badNext[k] || []).includes(next)){ idx = n.indexOf(k, idx + 1); continue; }
+        /* 否定词要紧挨着关键词（中间最多隔一个“太/怎么”这类字）：不累、不太累、没那么难过；隔了别的字就不算 */
+        const negated = /(不|没|别|未|无|勿|非)(太|蛮|怎么|那么|算|是)?$/.test(prev3);
+        const score = k.length * 10 + (negated ? 0 : 5);
+        if(!best || score > best.score) best = { cat, k, negated, score };
+        idx = n.indexOf(k, idx + 1);
+      }
+    }
+  }
+  return best;
+}
+/* 分类命中后的台词：笑话 / 否定句专用台词 / “我吃饭了”专用 / 常规 */
+function intentRes(m, n, raw){
+  const cat = m.cat;
+  if(cat.joke) return { line: pickLine(CORPUS.jokes), expr: 'happy' };
+  if(m.negated && cat.neg) return { line: pickLine(cat.neg), expr: 'happy' };
+  if(cat.id === 'meal' && /吃(饭|东西)?(了|过|好|饱)|吃完/.test(n)) return { line: pickLine(cat.done), expr: 'happy' };
+  const line = pickLine(cat.lines);
+  return { line: cat.echo ? line.replace('{e}', echoOf(raw)) : line, expr: cat.topic === 'sad' ? 'wronged' : 'happy', topic: cat.topic || null, fx: cat.fx || null };
+}
+/* 状态只做调味：句尾的小动作标签，按紧急度给概率；她情绪低落或已经在聊小狗状态时不加 */
+const STATE_TAGS = { '饿了':['（肚子咕噜了一声）','（偷偷看了一眼狗盆）'], '有点馋': CORPUS.suffixC, '蔫蔫的': CORPUS.suffixW, '很难过':['（往你那边挪了挪）'], '饿坏了':['（肚子叫得好大声）','汪呜…好饿'], '饿到没力气':['…好饿','（连尾巴都摇不动了）'], '懒洋洋':['（打了个小哈欠）'] };
+const STATE_TAG_P = { '饿了':.25, '有点馋':.12, '蔫蔫的':.2, '很难过':.3, '饿坏了':.45, '饿到没力气':.6, '懒洋洋':.1 };
+/* 心情差到“不理人”时只说前一两句，但保证不只剩一个“汪” */
+function firstBit(line){
+  const parts = String(line).match(/[^。！？]+[。！？]?/g) || [line];
+  const out = parts[0].length < 8 && parts[1] ? parts[0] + parts[1] : parts[0];
+  return out || line;
+}
+const DOG_ANY = ['（耳朵立起来）汪？快跟我说说，我听着呢','我的小脑袋转不太过来…你换个说法，或者直接摸摸我也行','汪？让我想想…想到了：我喜欢你。别的我再想想','（歪头）这个我不太会答，但你可以多说一点，我想听'];
+const ACK1 = ['哦哦，原来是这样呀','嗯嗯，我记住啦','这样呀，我懂了一点点','（点头点得很认真）我懂了'];
+const ACK_ASK = ['那然后呢？','后来怎么样啦？','还有呢？我的耳朵还竖着'];
+const ACK2 = ['哦哦这样呀，都记在我的小脑袋里了','嗯嗯，谢谢你跟我说这些','（认真点头）我懂啦。反正不管怎样，我都站你这边'];
+const ACK_HER = ['（尾巴摇两下）那我们说好了哦','嗯嗯！那你要一直陪着我','好耶！那击个掌，爪爪给你','汪～你应我一声我就开心'];
+const ACK_HER_RE = /^(嗯+|哦+|噢+|好|好的|好呀|好耶|好啊|好哒|好啦|行|行的|可以|ok|okay|是的|对|对的|没错|是呀|真的|真的呀|耶|嗯呢)$/;
+function localReply(raw){
+  const n = normInput(raw);
+  const st = mainState();
+  const head = dogHead(n);
+  let res = null;
+  if(CRITICAL_RE.test(n)){
+    /* 高危情绪：永远先安抚，状态不打岔，也不用 AI 冒险 */
+    res = { line: pickLine(CORPUS.critical), fx: 'hug', expr: 'wronged', topic: 'sad', skip: true };
+  } else {
+    const facts = dogFacts(n);
+    const m = facts ? null : matchIntent(n, head);
+    if(facts){ res = { line: facts, expr: 'happy', fromQA: true }; }
+    else if(head){
+      /* 对小狗说的：先按小狗此刻的真实状态作答；答不上的用分类里“问小狗”的台词，再不行就老实说没听懂 */
+      const qa = dogQA(n), cat = m && m.cat;
+      res = qa ? { line: qa, expr: 'happy', fromQA: true }
+        : (cat && m.negated && cat.neg) ? { line: pickLine(cat.neg), expr: 'happy' }
+        : (cat && cat.askDog && cat.askDog.length) ? { line: pickLine(cat.askDog), expr: 'happy', fromQA: true }
+        : cat ? intentRes(m, n, raw)
+        : { line: pickLine(DOG_ANY), expr: 'happy', fromQA: true };
+    } else {
+      const c = S.mem.ctx || null;
+      /* 小狗刚问过她，她回了一句短话：先接住这句，再顺着往下问（最多连追两次） */
+      if(c && c.q && c.n <= 2 && n.replace(/\s/g, '').length <= 10 && !m){
+        res = { line: c.n === 1 ? pickLine(ACK1) + (Math.random() < .55 ? ' ' + pickLine(ACK_ASK) : '') : pickLine(ACK2), expr: 'happy', fromCtx: true };
+      } else if(ACK_HER_RE.test(n)){
+        res = { line: pickLine(ACK_HER), expr: 'happy', fromCtx: true };
+      } else res = m ? intentRes(m, n, raw) : reflectReply(raw);
+    }
+    /* 状态调味 */
+    if(!res.skip){
+      const upset = res.topic === 'sad' || res.expr === 'wronged';
+      if(st === '不理人') res.line = firstBit(res.line);
+      else if(st === '蔫蔫的') res.line = soften(res.line);
+      else if(st === '很难过') res.line = soften(res.line) + (Math.random() < .4 ? '（耳朵垂垂的，蹭了蹭你）' : '');
+      if(!res.fromQA && !upset && st !== '活力满满' && st !== '正常' && STATE_TAGS[st] && Math.random() < (STATE_TAG_P[st] || 0)){
+        res.line += ' ' + pickLine(STATE_TAGS[st]);
+        if(/饿/.test(st)) res.expr = 'hungry';
+      }
+      if(st === '活力满满' && res.fromReflect && Math.random() < .25) res.line += '（尾巴摇成螺旋桨）';
+      /* 成长阶段口吻：奶狗期多一点“汪”，成年期少一点感叹号 */
+      if(res.fromQA || res.fromReflect || res.fromCtx){
+        const si = stageIdx();
+        if(si === 0 && Math.random() < .3) res.line += ' 汪';
+        else if(si === 2 && Math.random() < .5) res.line = String(res.line).replace(/！/g, '。');
+      }
+    }
+  }
+  return res;
 }
 function followupCheck(){
   if(!S.mem.topic) return null;
@@ -2310,6 +2738,7 @@ function renderUI(){
   renderTime();
   $('#verShow').textContent = APP_VERSION;
   $('#petIdShow').textContent = S.petId;
+  renderPrivacy();
 }
 function renderStats(){
   $('#barMood').style.width = S.stats.mood + '%';
@@ -2374,6 +2803,7 @@ function openSettings(){
   $('#setBday').value = S.profile.birthday ? (new Date().getFullYear() + '-' + S.profile.birthday) : '';
   $('#setDogName').value = S.profile.dogName || '';
   $('#setLines').value = (S.profile.customLines || []).join('\n');
+  $('#setAiChat').checked = S.flags.aiChat !== false;
   $('#settings').classList.add('on');
 }
 function applySettings(){
@@ -2433,6 +2863,8 @@ function initSettings(){
   $('#setClose').addEventListener('click', ()=>{ applySettings(); $('#settings').classList.remove('on'); });
   $('#settings').addEventListener('click', e=>{ if(e.target === $('#settings')){ applySettings(); $('#settings').classList.remove('on'); } });
   ['setCall','setBday','setDogName','setLines'].forEach(id => $('#'+id).addEventListener('change', applySettings));
+  if(!CONFIG.aiProxyUrl) $('#aiChatSec').style.display = 'none';        // 没配代理就不显示这个开关
+  $('#setAiChat').addEventListener('change', ()=>{ S.flags.aiChat = $('#setAiChat').checked; save(); renderPrivacy(); });
   $('#btnExport').addEventListener('click', exportSave);
   $('#btnImportFile').addEventListener('click', ()=>$('#importFile').click());
   $('#importFile').addEventListener('change', e=>{
